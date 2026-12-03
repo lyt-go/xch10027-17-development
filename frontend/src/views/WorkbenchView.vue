@@ -72,6 +72,77 @@
         </article>
       </div>
     </div>
+    <!-- 模拟时窗筛选面板：仅模型模拟模块展示 -->
+    <div v-if="meta.key === 'model_simulation'" class="sim-window-panel">
+      <h3 class="dash-title">模拟时窗筛选</h3>
+      <form class="window-filter-bar" @submit.prevent="filterCandidate">
+        <label class="filter-item">
+          <span>站点</span>
+          <input v-model="filterStation" list="sim-station-list" data-testid="window-station" placeholder="选择或输入站点" required />
+          <datalist id="sim-station-list">
+            <option v-for="station in stations" :key="station" :value="station" />
+          </datalist>
+        </label>
+        <label class="filter-item">
+          <span>日期</span>
+          <input v-model="filterDate" type="date" data-testid="window-date" required />
+        </label>
+        <label class="filter-item">
+          <span>开始</span>
+          <input v-model="filterStart" type="time" data-testid="window-start" required />
+        </label>
+        <label class="filter-item">
+          <span>结束</span>
+          <input v-model="filterEnd" type="time" data-testid="window-end" required />
+        </label>
+        <button class="btn" data-testid="window-filter" type="submit" :disabled="filtering">
+          {{ filtering ? '筛选中…' : '筛选风流候选' }}
+        </button>
+      </form>
+      <p v-if="panelMessage" class="panel-message">{{ panelMessage }}</p>
+      <div v-if="candidate" class="candidate-card" data-testid="candidate-card">
+        <div class="candidate-head">
+          <strong>{{ candidate.站点 }} · {{ candidate.时窗.日期 }} {{ candidate.时窗.开始 }}~{{ candidate.时窗.结束 }}</strong>
+          <span class="tag">版本 {{ candidate.版本 }}</span>
+          <span class="tag">风速峰值 {{ candidate.风速峰值 }}</span>
+          <span class="tag" :class="candidate.完整 ? 'ok' : 'bad'">
+            {{ candidate.完整 ? '资料完整' : '资料不完整' }}
+          </span>
+        </div>
+        <div class="candidate-columns">
+          <div class="source-col">
+            <h4>风来源行（{{ candidate.风记录数 }}）</h4>
+            <table class="source-table">
+              <thead><tr><th>id</th><th>观测时间</th><th>风速读数</th><th>风向数据</th></tr></thead>
+              <tbody>
+                <tr v-for="row in candidate.风来源行" :key="`w-${row.id}`">
+                  <td>{{ row.id }}</td><td>{{ row.观测时间 }}</td><td>{{ row.风速读数 }}</td><td>{{ row.风向数据 }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="source-col">
+            <h4>流来源行（{{ candidate.流记录数 }}）</h4>
+            <table class="source-table">
+              <thead><tr><th>id</th><th>测量时间</th><th>流速数据</th><th>流向数据</th></tr></thead>
+              <tbody>
+                <tr v-for="row in candidate.流来源行" :key="`c-${row.id}`">
+                  <td>{{ row.id }}</td><td>{{ row.测量时间 }}</td><td>{{ row.流速数据 }}</td><td>{{ row.流向数据 }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <form class="window-create-bar" @submit.prevent="createSimulation">
+          <input v-model="createTheme" data-testid="window-theme" placeholder="模拟主题" required />
+          <input v-model="createModel" data-testid="window-model" placeholder="模型类型" required />
+          <input v-model="createOperator" data-testid="window-operator" placeholder="操作人" />
+          <button class="btn primary" data-testid="window-create" type="submit" :disabled="creatingWindow || !candidate.完整">
+            {{ creatingWindow ? '发起中…' : '凭候选发起模拟' }}
+          </button>
+        </form>
+      </div>
+    </div>
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
         <span class="stat-label">{{ item.label }}</span>
@@ -115,6 +186,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'model_simulation' && row.风流受理单"
+              class="link"
+              type="button"
+              :data-testid="`receipt-${row.id}`"
+              @click="openReceipt(row)"
+            >
+              受理单
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -140,6 +220,109 @@
       </form>
     </div>
 
+    <div v-if="detail" class="modal-backdrop" data-testid="receipt-modal">
+      <div class="modal receipt-modal">
+        <h3>风流候选受理单 {{ detail.受理单?.受理单号 ?? '' }}</h3>
+        <template v-if="detail.受理单">
+          <div class="receipt-grid">
+            <span>站点时窗</span>
+            <strong>{{ detail.受理单.站点 }} · {{ detail.受理单.时窗.日期 }} {{ detail.受理单.时窗.开始 }}~{{ detail.受理单.时窗.结束 }}</strong>
+            <span>受理单状态</span>
+            <strong data-testid="receipt-status">{{ detail.受理单.状态 }}</strong>
+            <span>绑定版本 / 峰值</span>
+            <strong>{{ detail.受理单.绑定版本 }} / {{ detail.受理单.风速峰值 }}</strong>
+            <span v-if="detail.当前候选">当前窗口版本 / 峰值</span>
+            <strong v-if="detail.当前候选">{{ detail.当前候选.版本 }} / {{ detail.当前候选.风速峰值 }}</strong>
+            <span>能否直接开始</span>
+            <strong data-testid="receipt-can-start">{{ detail.能否直接开始 ? '可以' : '不可以' }}</strong>
+          </div>
+          <p class="panel-message" data-testid="receipt-hint">{{ detail.提示 }}</p>
+          <div v-if="detail.受理单.实际采用" class="adopt-block" data-testid="receipt-adopted">
+            <h4>运行回执 · 实际采用（版本 {{ detail.受理单.实际采用.采用版本 }}，实际峰值 {{ detail.受理单.实际采用.实际峰值 }}）</h4>
+            <div class="candidate-columns">
+              <div class="source-col">
+                <h4>实际风来源行</h4>
+                <table class="source-table">
+                  <thead><tr><th>id</th><th>观测时间</th><th>风速读数</th><th>风向数据</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in detail.受理单.实际采用.风来源行" :key="`aw-${row.id}`">
+                      <td>{{ row.id }}</td><td>{{ row.观测时间 }}</td><td>{{ row.风速读数 }}</td><td>{{ row.风向数据 }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="source-col">
+                <h4>实际流来源行</h4>
+                <table class="source-table">
+                  <thead><tr><th>id</th><th>测量时间</th><th>流速数据</th><th>流向数据</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in detail.受理单.实际采用.流来源行" :key="`ac-${row.id}`">
+                      <td>{{ row.id }}</td><td>{{ row.测量时间 }}</td><td>{{ row.流速数据 }}</td><td>{{ row.流向数据 }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div v-else class="adopt-block">
+            <h4>绑定候选来源行（峰值 {{ detail.受理单.风速峰值 }}）</h4>
+            <div class="candidate-columns">
+              <div class="source-col">
+                <h4>风来源行</h4>
+                <table class="source-table">
+                  <thead><tr><th>id</th><th>观测时间</th><th>风速读数</th><th>风向数据</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in detail.受理单.风来源行" :key="`bw-${row.id}`">
+                      <td>{{ row.id }}</td><td>{{ row.观测时间 }}</td><td>{{ row.风速读数 }}</td><td>{{ row.风向数据 }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="source-col">
+                <h4>流来源行</h4>
+                <table class="source-table">
+                  <thead><tr><th>id</th><th>测量时间</th><th>流速数据</th><th>流向数据</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in detail.受理单.流来源行" :key="`bc-${row.id}`">
+                      <td>{{ row.id }}</td><td>{{ row.测量时间 }}</td><td>{{ row.流速数据 }}</td><td>{{ row.流向数据 }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <p v-if="detailMessage" class="panel-message" data-testid="receipt-message">{{ detailMessage }}</p>
+          <div class="page-actions">
+            <button class="btn" type="button" @click="closeReceipt">关闭</button>
+            <template v-if="detail.受理单.状态 === '待确认'">
+              <button class="btn" type="button" data-testid="receipt-confirm-new" :disabled="acting" @click="confirmCandidate('new')">
+                采用新候选
+              </button>
+              <button class="btn" type="button" data-testid="receipt-confirm-bound" :disabled="acting" @click="confirmCandidate('bound')">
+                沿用原候选
+              </button>
+            </template>
+            <button
+              v-if="detail.entry.status === '待模拟'"
+              class="btn primary"
+              type="button"
+              data-testid="receipt-start"
+              :disabled="acting || detail.受理单.状态 === '待确认'"
+              @click="startSimulation"
+            >
+              {{ acting ? '处理中…' : '开始模拟' }}
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <p class="panel-message">{{ detail.提示 || '该模拟未绑定风流候选受理单' }}</p>
+          <div class="page-actions">
+            <button class="btn" type="button" @click="closeReceipt">关闭</button>
+          </div>
+        </template>
+      </div>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -148,6 +331,7 @@
 </template>
 
 <script setup lang="ts">
+import { useSimulationWindow } from '@/composables/useSimulationWindow'
 import { useWorkbench } from '@/composables/useWorkbench'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -174,7 +358,32 @@ const {
   openCreate,
   submitCreate,
   runAction,
+  reload,
 } = useWorkbench(props.moduleKey)
+
+const {
+  stations,
+  filterStation,
+  filterDate,
+  filterStart,
+  filterEnd,
+  filtering,
+  candidate,
+  panelMessage,
+  createTheme,
+  createModel,
+  createOperator,
+  creating: creatingWindow,
+  detail,
+  detailMessage,
+  acting,
+  filterCandidate,
+  createSimulation,
+  openReceipt,
+  closeReceipt,
+  startSimulation,
+  confirmCandidate,
+} = useSimulationWindow(reload)
 </script>
 
 <style scoped>
@@ -315,5 +524,118 @@ const {
 .cross-links-cell .cross-link-tag {
   display: block;
   margin: 1px 0;
+}
+.sim-window-panel {
+  background: linear-gradient(135deg, #eafaf1 0%, #f0f8ff 100%);
+  border: 1px solid #a9dfbf;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.window-filter-bar,
+.window-create-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+.window-filter-bar .filter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #555;
+}
+.window-create-bar {
+  margin-top: 12px;
+}
+.window-create-bar input {
+  padding: 6px 8px;
+  border: 1px solid #ccd6dd;
+  border-radius: 4px;
+  min-width: 160px;
+}
+.panel-message {
+  color: #1a5276;
+  font-size: 13px;
+  margin: 8px 0 0;
+}
+.candidate-card {
+  background: #fff;
+  border: 1px solid #d5e8d4;
+  border-radius: 6px;
+  padding: 12px;
+  margin-top: 12px;
+}
+.candidate-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.tag {
+  background: #e8f4fd;
+  color: #2980b9;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 3px;
+}
+.tag.ok {
+  background: #e8f8f0;
+  color: #27ae60;
+}
+.tag.bad {
+  background: #fde8e8;
+  color: #c0392b;
+}
+.candidate-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+.source-col h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #1a5276;
+}
+.source-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.source-table th,
+.source-table td {
+  border: 1px solid #e3eaef;
+  padding: 4px 6px;
+  text-align: left;
+}
+.source-table th {
+  background: #f4f9fc;
+  color: #555;
+}
+.receipt-modal {
+  max-width: 760px;
+  width: 92vw;
+  max-height: 86vh;
+  overflow: auto;
+}
+.receipt-grid {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 6px 12px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.receipt-grid span {
+  color: #777;
+}
+.adopt-block {
+  margin-top: 10px;
+}
+.adopt-block > h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #1a5276;
 }
 </style>

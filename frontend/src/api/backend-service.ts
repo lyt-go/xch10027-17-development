@@ -1,6 +1,14 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  EntryRow,
+  OverviewResult,
+  PageResult,
+  SimulationWindowDetail,
+  WindCurrentCandidate,
+  WindowStartResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -108,5 +116,64 @@ export async function loadEquipmentStatus(): Promise<any> {
 export async function loadHabitatOverview(): Promise<any> {
   const response = await request('/api/analysis/habitat-overview')
   if (!response.ok) throw new Error('栖息地数据读取失败')
+  return await response.json()
+}
+
+/** 模拟时窗筛选：按站点+时窗筛选风流候选 */
+export async function fetchWindowCandidate(params: {
+  station: string
+  date: string
+  start: string
+  end: string
+}): Promise<WindCurrentCandidate> {
+  const query = new URLSearchParams({
+    station: params.station,
+    date: params.date,
+    start: params.start,
+    end: params.end,
+  })
+  const response = await request(`/api/simulation-window/candidates?${query}`)
+  const result = await response.json()
+  if (!response.ok) throw new Error(result?.detail ?? '风流候选筛选失败')
+  return result as WindCurrentCandidate
+}
+
+/** 凭风流候选受理单发起模拟 */
+export async function createWindowSimulation(
+  values: Record<string, string>,
+): Promise<ActionResult> {
+  const response = await request('/api/simulation-window/simulations', {
+    method: 'POST',
+    body: JSON.stringify({ values }),
+  })
+  return await response.json()
+}
+
+/** 打开原任务：受理单、当前窗口版本、能否直接开始与实际采用 */
+export async function loadSimulationWindowDetail(id: number): Promise<SimulationWindowDetail> {
+  const response = await request(`/api/simulation-window/simulations/${id}`)
+  const result = await response.json()
+  if (!response.ok) throw new Error(result?.detail ?? '受理单读取失败')
+  return result as SimulationWindowDetail
+}
+
+/** 按受理单开始模拟：幂等，等待复确认时不会开启新一轮 */
+export async function startWindowSimulation(id: number): Promise<WindowStartResult> {
+  const response = await request(`/api/simulation-window/simulations/${id}/start`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+  return await response.json()
+}
+
+/** 复确认候选：new 采用新候选，bound 沿用原候选 */
+export async function confirmWindowCandidate(
+  id: number,
+  choice: 'new' | 'bound',
+): Promise<ActionResult> {
+  const response = await request(`/api/simulation-window/simulations/${id}/confirm`, {
+    method: 'POST',
+    body: JSON.stringify({ choice }),
+  })
   return await response.json()
 }

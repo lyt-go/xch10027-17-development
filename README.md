@@ -75,3 +75,18 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 模拟时窗筛选与风流候选受理单
+
+模型模拟支持按站点+时窗（日期 + 起止时刻）筛选风流候选，候选只取选中站在
+时窗内的海气/海流行，带版本指纹与风速峰值。凭候选发起模拟后生成风流候选
+受理单，开始模拟按受理单执行：
+
+- 时窗资料补报产生新版本时，开始动作被拦截为「待确认」，复确认
+  （采用新候选 / 沿用原候选）后才能开始；
+- 已开始的重按开始不会开启新一轮，受理单即运行回执；
+- 一次实际开始的风和流整体取自同一候选，回执记录实际峰值与来源行。
+
+接口位于 `app/routers/simulation_window.py`（`/api/simulation-window/*`，
+注册在通用资源路由之前），领域逻辑在 `app/services/model_simulation.py`。
+端到端验收：`backend/.venv/bin/python tests/test_simulation_window.py`。
